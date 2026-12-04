@@ -112,7 +112,15 @@ public class SlipWindow : Form {
         if (Slip.Sample) lines.Add(new[] { "(A sample. Nothing was delivered.)", "small" });
 
         int w = (int)(380 * sc), y = (int)(52 * sc);
-        foreach (string[] l in lines) y += LineHeight(l[1]);
+        heights = new List<int>();
+        using (Bitmap bm = new Bitmap(1, 1)) using (Graphics g = Graphics.FromImage(bm)) {
+            foreach (string[] l in lines) {
+                // Long lines wrap; each line is at least its usual height.
+                SizeF need = g.MeasureString(l[0], FontOf(l[1]), TextWidth(w, l));
+                int hgt = Math.Max(LineHeight(l[1]), (int)Math.Ceiling(need.Height) + (int)(3 * sc));
+                heights.Add(hgt); y += hgt;
+            }
+        }
         buttonsAt = y + (int)(8 * sc);
         bool file = last != null && !Slip.Sample;
         int bh = (int)(26 * sc), bx = (int)(14 * sc);
@@ -126,6 +134,9 @@ public class SlipWindow : Form {
         Invalidate();
     }
     int LineHeight(string style) { return (int)((style == "bold" ? 24 : style == "small" ? 17 : 19) * sc); }
+    Font FontOf(string style) { return style == "bold" ? bold : style == "small" ? small : body; }
+    int TextWidth(int w, string[] l) { return w - (int)(28 * sc) - (l.Length > 2 ? (int)(80 * sc) : 0); }
+    List<int> heights = new List<int>();
 
     protected override void OnPaint(PaintEventArgs e) {
         Graphics g = e.Graphics; g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit; g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -139,11 +150,11 @@ public class SlipWindow : Form {
             g.DrawString("Delivery Slip. Department of Dispatch.", small, ink, pad, (int)(29 * sc));
             using (Pen p = new Pen(Ink, 1)) g.DrawLine(p, pad, (int)(46 * sc), w - pad, (int)(46 * sc));
             int y = (int)(52 * sc);
-            foreach (string[] l in lines) {
-                Font f = l[1] == "bold" ? bold : l[1] == "small" ? small : body;
-                g.DrawString(l[0], f, ink, pad, y);
+            for (int i = 0; i < lines.Count; i++) {
+                string[] l = lines[i]; int hgt = i < heights.Count ? heights[i] : LineHeight(l[1]);
+                g.DrawString(l[0], FontOf(l[1]), ink, new RectangleF(pad, y, TextWidth(w, l), hgt));
                 if (l.Length > 2) { SizeF s = g.MeasureString(l[2], body); g.DrawString(l[2], body, ink, w - pad - s.Width, y); }
-                y += LineHeight(l[1]);
+                y += hgt;
             }
             int sy = buttonsAt + (int)(32 * sc);
             g.DrawString("Received at the front desk:", small, ink, pad, sy + (int)(4 * sc));
@@ -151,7 +162,8 @@ public class SlipWindow : Form {
         }
         // The stamp, a little crooked, as stamps are.
         GraphicsState st = g.Save();
-        g.TranslateTransform(w - (int)(92 * sc), (int)(66 * sc)); g.RotateTransform(-12);
+        // Beside Doris's signature, clear of the text.
+        g.TranslateTransform(w - (int)(70 * sc), buttonsAt + (int)(42 * sc)); g.RotateTransform(-12);
         using (Font sf = new Font("Courier New", 10f * sc, FontStyle.Bold, GraphicsUnit.Point))
         using (SolidBrush r = new SolidBrush(Color.FromArgb(150, Red)))
         using (Pen rp = new Pen(Color.FromArgb(150, Red), Math.Max(1.5f, 2 * sc))) {
