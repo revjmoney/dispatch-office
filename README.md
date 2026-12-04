@@ -34,7 +34,7 @@ For overnight jobs, pair it with **No. 8 Overtime Authorization**, which keeps t
 
 ## Install
 
-Windows 10 or 11 with .NET Framework 4.5 or later, which they include. Install it from the Office's **Front Desk**, or build it with the compiler Windows already has:
+Windows 10 or 11 with .NET Framework 4.6.2 or later, which they include. Install it from the Office's **Front Desk**, or build it with the compiler Windows already has:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\Build.ps1

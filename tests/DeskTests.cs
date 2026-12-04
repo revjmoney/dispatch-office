@@ -93,7 +93,9 @@ static partial class Tests {
         // Quiet: new arrivals are handed over, not opened, and the bell count is left alone.
         d.Holding = true; f.Write(D + @"\b.png", 10);
         List<Package> held = new List<Package>(); int rings = 0;
-        for (int i = 0; i < 160; i++) { clock = clock.AddSeconds(0.1); TickResult t = d.Tick(); held.AddRange(t.Held); if (t.Ring) rings++; Ok(t.NewSlips.Count == 0, "no slip opened while holding"); }
+        int slipsWhileHolding = 0;
+        for (int i = 0; i < 160; i++) { clock = clock.AddSeconds(0.1); TickResult t = d.Tick(); held.AddRange(t.Held); if (t.Ring) rings++; slipsWhileHolding += t.NewSlips.Count; }
+        Ok(slipsWhileHolding == 0, "no slip opened while holding");
         Ok(held.Count == 1 && d.Open.Count == 1 && n == 1, "held, not opened, no number used");
         d.Holding = false; r = RunDesk(d, 600);
         Ok(r.Rings <= 2, "the older slip finishes its 5 rings, no more (" + r.Rings + " after)");
