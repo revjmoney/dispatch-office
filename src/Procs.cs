@@ -42,7 +42,7 @@ public class ProcWatch {
         GpuKnown = s.GpuKnown; LastGpu = s.GpuKnown ? s.Gpu : 0;
         if (!haveLast) { haveLast = true; lastAt = now; lastCpu = s.Cpu; if (LastGpu > BusyPercent) Busy = true; return null; }
         double secs = (now - lastAt).TotalSeconds;
-        LastCpu = secs <= 0 ? 0 : Math.Max(0, (s.Cpu - lastCpu).TotalSeconds) / (secs * Math.Max(1, procs.Cores)) * 100.0;
+        LastCpu = secs <= 0 ? 0 : Math.Max(0, (s.Cpu - lastCpu).TotalSeconds) / secs * 100.0;   // percent of one core, so one busy thread counts on any PC
         lastAt = now; lastCpu = s.Cpu;
         if (Goal != ProcGoal.Quiet) return null;
         if (LastCpu > BusyPercent || LastGpu > BusyPercent) Busy = true;

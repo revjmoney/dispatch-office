@@ -88,6 +88,16 @@ public class RealShell : IShell {
 
 // The disk, read-only. Nothing here writes, moves or deletes.
 public class RealFiles : IFiles {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern uint GetLongPathName(string shortPath, System.Text.StringBuilder longPath, uint size);
+    // Windows reports files under their long names, so a folder typed in its 8.3 short form is watched under its long name.
+    public string Canonical(string dir) {
+        try {
+            string full = Path.GetFullPath(dir);
+            System.Text.StringBuilder b = new System.Text.StringBuilder(1024);
+            uint n = GetLongPathName(full, b, (uint)b.Capacity);
+            return n > 0 && n < b.Capacity ? b.ToString() : full;
+        } catch (Exception) { return dir; }
+    }
     public bool DirExists(string d) { try { return Directory.Exists(d); } catch (Exception) { return false; } }
     public List<FileStat> List(string dir, bool subdirs) {
         List<FileStat> l = new List<FileStat>();
@@ -106,7 +116,8 @@ public class RealFiles : IFiles {
     public FileStat Stat(string path) {
         try {
             FileInfo f = new FileInfo(path); if (!f.Exists) return null;
-            FileStat s = new FileStat(); s.Path = f.FullName; s.Size = f.Length; s.Written = f.LastWriteTimeUtc.ToLocalTime(); return s;
+            // The watcher sometimes reports a file by its 8.3 name; one file must have one name, or a rescan would deliver it twice.
+            FileStat s = new FileStat(); s.Path = f.Name.IndexOf('~') >= 0 ? Canonical(f.FullName) : f.FullName; s.Size = f.Length; s.Written = f.LastWriteTimeUtc.ToLocalTime(); return s;
         } catch (Exception) { return null; }
     }
     // Asks Windows for read access while refusing to share writing. That fails while any other program has the file open
@@ -145,30 +156,74 @@ public class RealProcs : IProcs, IDisposable {
     bool gpuMissing; System.Threading.Timer sampler; DateTime lastAsked;
     readonly Dictionary<string, CounterSample> prev = new Dictionary<string, CounterSample>();
 
-    // Every running program we may watch (ones whose start time we can read), with CPU use over a short look.
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+    [DllImport("kernel32.dll")] static extern bool GetProcessTimes(IntPtr h, out long created, out long exited, out long kernel, out long user);
+    [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr h, out uint code);
+    public delegate bool EnumProc(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);
+
+    // One cheap look at a process: when it started, its CPU time so far, and whether it still runs. False if it cannot be opened.
+    static bool Times(int pid, out DateTime started, out TimeSpan cpu, out bool running) {
+        started = DateTime.MinValue; cpu = TimeSpan.Zero; running = false;
+        IntPtr h = OpenProcess(0x1000, false, pid);   // PROCESS_QUERY_LIMITED_INFORMATION: read-only
+        if (h == IntPtr.Zero) return false;
+        try {
+            long c, e, k, u; uint code;
+            if (!GetProcessTimes(h, out c, out e, out k, out u)) return false;
+            started = DateTime.FromFileTime(c); cpu = TimeSpan.FromTicks(k + u);
+            running = GetExitCodeProcess(h, out code) && code == 259;
+            return true;
+        } finally { CloseHandle(h); }
+    }
+    class Entry { public int Pid, Parent; public string Exe; }
+    static List<Entry> Snapshot() {
+        List<Entry> l = new List<Entry>();
+        IntPtr h = CreateToolhelp32Snapshot(2, 0);
+        if (h == IntPtr.Zero || h == (IntPtr)(-1)) return l;
+        try {
+            PE32 e = new PE32(); e.dwSize = (uint)Marshal.SizeOf(typeof(PE32));
+            if (Process32FirstW(h, ref e))
+                do { Entry x = new Entry(); x.Pid = (int)e.th32ProcessID; x.Parent = (int)e.th32ParentProcessID; x.Exe = e.szExeFile ?? ""; l.Add(x); }
+                while (Process32NextW(h, ref e));
+        } finally { CloseHandle(h); }
+        return l;
+    }
+
+    // Every running program we may watch (ones we can open), with CPU use over a short look and a window title if it has one.
     public List<ProcInfo> List() {
         Dictionary<int, string> cmd = new Dictionary<int, string>();
         try {
             using (ManagementObjectSearcher s = new ManagementObjectSearcher("SELECT ProcessId, CommandLine FROM Win32_Process"))
                 foreach (ManagementObject o in s.Get()) { try { object c = o["CommandLine"]; cmd[Convert.ToInt32(o["ProcessId"])] = c == null ? "" : c.ToString(); } finally { o.Dispose(); } }
         } catch (Exception) { }
-        Process[] ps = Process.GetProcesses(); int me = Process.GetCurrentProcess().Id;
+        Dictionary<int, string> titles = new Dictionary<int, string>();
+        try {
+            EnumWindows(delegate(IntPtr w, IntPtr l) {
+                uint pid; GetWindowThreadProcessId(w, out pid);
+                if (!titles.ContainsKey((int)pid) && IsWindowVisible(w)) { System.Text.StringBuilder b = new System.Text.StringBuilder(256); if (GetWindowText(w, b, 256) > 0) titles[(int)pid] = b.ToString(); }
+                return true;
+            }, IntPtr.Zero);
+        } catch (Exception) { }
+        int me = Process.GetCurrentProcess().Id;
+        List<Entry> all = Snapshot();
         Dictionary<int, TimeSpan> t0 = new Dictionary<int, TimeSpan>();
-        foreach (Process p in ps) { try { t0[p.Id] = p.TotalProcessorTime; } catch (Exception) { } }
+        foreach (Entry e in all) { DateTime st; TimeSpan c; bool run; if (Times(e.Pid, out st, out c, out run) && run) t0[e.Pid] = c; }
         Stopwatch sw = Stopwatch.StartNew(); Thread.Sleep(400); double secs = sw.Elapsed.TotalSeconds;
-        List<ProcInfo> l = new List<ProcInfo>();
-        foreach (Process p in ps) {
-            try {
-                if (p.Id == me || p.Id == 0 || p.Id == 4) continue;
-                ProcInfo i = new ProcInfo(); i.Pid = p.Id; i.Started = p.StartTime; i.Name = p.ProcessName + ".exe";
-                try { i.Title = p.MainWindowTitle ?? ""; } catch (Exception) { }
-                string c; if (cmd.TryGetValue(p.Id, out c)) i.CommandLine = c;
-                TimeSpan a; if (t0.TryGetValue(p.Id, out a)) i.Cpu = Math.Max(0, (p.TotalProcessorTime - a).TotalSeconds) / (secs * Cores) * 100.0;
-                l.Add(i);
-            } catch (Exception) { }
-            finally { p.Dispose(); }
+        List<ProcInfo> l2 = new List<ProcInfo>();
+        foreach (Entry e in all) {
+            if (e.Pid == me || e.Pid <= 4 || !t0.ContainsKey(e.Pid)) continue;
+            DateTime st; TimeSpan c; bool run;
+            if (!Times(e.Pid, out st, out c, out run) || !run) continue;
+            ProcInfo i = new ProcInfo(); i.Pid = e.Pid; i.Started = st; i.Name = e.Exe;
+            string t; if (titles.TryGetValue(e.Pid, out t)) i.Title = t;
+            string cl; if (cmd.TryGetValue(e.Pid, out cl)) i.CommandLine = cl;
+            i.Cpu = Math.Max(0, (c - t0[e.Pid]).TotalSeconds) / (secs * Cores) * 100.0;   // the list shows share of the whole PC, like Task Manager
+            l2.Add(i);
         }
-        return l;
+        return l2;
     }
 
     public ProcSample Sample(int pid, DateTime started) {
@@ -177,7 +232,7 @@ public class RealProcs : IProcs, IDisposable {
         lastAsked = DateTime.UtcNow; StartSampler();
         List<int> tree = Tree(pid, started);
         TimeSpan cpu = TimeSpan.Zero;
-        foreach (int id in tree) { try { using (Process p = Process.GetProcessById(id)) cpu += p.TotalProcessorTime; } catch (Exception) { } }
+        foreach (int id in tree) { DateTime st; TimeSpan c; bool run; if (Times(id, out st, out c, out run)) cpu += c; }
         s.Cpu = cpu;
         lock (gate) {
             if (gpu != null) {
@@ -187,27 +242,22 @@ public class RealProcs : IProcs, IDisposable {
         }
         return s;
     }
+    // Still the same program: running, and started when the one we were given started (a reused PID is someone else).
     static bool Same(int pid, DateTime started) {
-        try { using (Process p = Process.GetProcessById(pid)) return !p.HasExited && Math.Abs((p.StartTime - started).TotalSeconds) < 1; }
-        catch (Exception) { return false; }
+        DateTime st; TimeSpan c; bool run;
+        return Times(pid, out st, out c, out run) && run && Math.Abs((st - started).TotalSeconds) < 1;
     }
     // The program and everything it started (and they started), born after it, so a reused PID never sneaks in.
     static List<int> Tree(int root, DateTime started) {
         List<int> l = new List<int> { root };
         Dictionary<int, List<int>> kids = new Dictionary<int, List<int>>();
-        IntPtr h = CreateToolhelp32Snapshot(2, 0);
-        if (h == IntPtr.Zero || h == (IntPtr)(-1)) return l;
-        try {
-            PE32 e = new PE32(); e.dwSize = (uint)Marshal.SizeOf(typeof(PE32));
-            if (Process32FirstW(h, ref e))
-                do { int par = (int)e.th32ParentProcessID, id = (int)e.th32ProcessID; if (id == par) continue; List<int> k; if (!kids.TryGetValue(par, out k)) kids[par] = k = new List<int>(); k.Add(id); }
-                while (Process32NextW(h, ref e));
-        } finally { CloseHandle(h); }
+        foreach (Entry e in Snapshot()) { if (e.Pid == e.Parent) continue; List<int> k; if (!kids.TryGetValue(e.Parent, out k)) kids[e.Parent] = k = new List<int>(); k.Add(e.Pid); }
         for (int i = 0; i < l.Count && l.Count < 500; i++) {
             List<int> k; if (!kids.TryGetValue(l[i], out k)) continue;
             foreach (int c in k) {
                 if (l.Contains(c)) continue;
-                try { using (Process p = Process.GetProcessById(c)) if (p.StartTime >= started.AddSeconds(-1)) l.Add(c); } catch (Exception) { }
+                DateTime st; TimeSpan cpu; bool run;
+                if (Times(c, out st, out cpu, out run) && st >= started.AddSeconds(-1)) l.Add(c);
             }
         }
         return l;

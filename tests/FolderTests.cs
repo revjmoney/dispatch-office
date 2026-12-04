@@ -9,6 +9,8 @@ class FakeFiles : IFiles {
     public List<Action<string>> Touches = new List<Action<string>>(); public List<Action> Overflows = new List<Action>();
     public int Watches, Disposed, Lists, OpenChecks;
     public Func<DateTime> Now;
+    public Dictionary<string, string> Aliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    public string Canonical(string d) { string l; return Aliases.TryGetValue(d.TrimEnd(Path.DirectorySeparatorChar), out l) ? l : d; }
     public bool DirExists(string d) { return !Gone.Contains(d.TrimEnd('/', '\\')); }
     public List<FileStat> List(string d, bool subdirs) {
         Lists++; List<FileStat> l = new List<FileStat>(); string p = d.TrimEnd('\\') + "\\";
@@ -125,6 +127,11 @@ static partial class Tests {
         f.Gone.Add(@"Z:\nowhere"); FolderWatch m2 = new FolderWatch(f, @"Z:\nowhere", true, new List<string>(), clock, TimeSpan.Zero);
         Ok(m2.Suspended && RunFolder(m2, 5).Count == 0, "a missing folder starts suspended, no crash");
         GC.KeepAlive(m);
+        // A folder given by its short (8.3) name: Windows reports the files under the long one.
+        f.Aliases[@"D:\COMFYU~1\output"] = D;
+        FolderWatch sh = new FolderWatch(f, @"D:\COMFYU~1\output", true, new List<string>(), clock, TimeSpan.Zero);
+        f.Write(D + @"\short.png", 10); got = RunFolder(sh, 16);
+        Ok(Has(got, "short.png"), "short folder name still delivers"); sh.Dispose();
         // FirstSeen is when it was first noticed.
         RunFolder(w, 70);   // w heard about the other tests' files too: let them all arrive first
         f.Write(D + @"\timed.png", 10); DateTime born = clock; got = RunFolder(w, 16);

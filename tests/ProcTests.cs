@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 
-// Pretend programs: CPU climbs at a set rate (percent of the whole PC), GPU is a set percent.
+// Pretend programs: CPU climbs at a set rate (percent of one core, like a per-core reading), GPU is a set percent.
 class FakeProcs : IProcs {
     public class P { public ProcInfo Info; public bool Exited; public double CpuRate, Gpu; public TimeSpan Cpu; public DateTime Last; }
     public Dictionary<int, P> All = new Dictionary<int, P>();
@@ -13,7 +13,7 @@ class FakeProcs : IProcs {
     }
     public List<ProcInfo> List() { List<ProcInfo> l = new List<ProcInfo>(); foreach (P p in All.Values) if (!p.Exited) l.Add(p.Info); return l; }
     public void Set(int pid, double cpu, double gpu) { Advance(All[pid]); All[pid].CpuRate = cpu; All[pid].Gpu = gpu; }
-    void Advance(P p) { DateTime n = Now(); p.Cpu += TimeSpan.FromSeconds((n - p.Last).TotalSeconds * p.CpuRate / 100.0 * Cores); p.Last = n; }
+    void Advance(P p) { DateTime n = Now(); p.Cpu += TimeSpan.FromSeconds((n - p.Last).TotalSeconds * p.CpuRate / 100.0); p.Last = n; }
     public ProcSample Sample(int pid, DateTime started) {
         Samples++; ProcSample s = new ProcSample(); P p;
         if (!All.TryGetValue(pid, out p) || p.Exited || p.Info.Started != started) { s.Exited = true; return s; }
@@ -69,6 +69,11 @@ static partial class Tests {
         ProcInfo ex = p.Add(7300, "python.exe", "x"); p.Set(7300, 50, 0);
         ProcWatch e = new ProcWatch(p, ex, ProcGoal.Quiet, clock); RunProc(e, 11); p.All[7300].Exited = true;
         Ok(RunProc(e, 5.1) == "closed", "exit during a quiet watch: closed");
+
+        // One core flat out on a many-core PC is busy (a single-threaded render step is only a few percent of the whole PC).
+        ProcInfo one = p.Add(7400, "python.exe", "one thread"); p.Set(7400, 60, 0);
+        ProcWatch o = new ProcWatch(p, one, ProcGoal.Quiet, clock); RunProc(o, 11); Ok(o.Busy, "60% of one core counts as busy");
+        p.Set(7400, 1, 0); Ok(RunProc(o, 76) == "quiet", "and its quiet is noticed");
 
         int before = p.Samples; ProcWatch s5 = new ProcWatch(p, comfy, ProcGoal.Closed, clock); RunProc(s5, 20);
         Ok(p.Samples - before >= 4 && p.Samples - before <= 5, "samples every 5 s (" + (p.Samples - before) + ")");

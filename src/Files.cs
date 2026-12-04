@@ -9,6 +9,7 @@ public class FileStat {
 
 // The disk, as Dispatch sees it: read-only. Tests use a fake.
 public interface IFiles {
+    string Canonical(string dir);                      // the folder's full, long name (never its 8.3 short name)
     bool DirExists(string dir);
     List<FileStat> List(string dir, bool subdirs);     // may throw if the folder is gone
     FileStat Stat(string path);                        // null when there is no such file
@@ -51,7 +52,8 @@ public class FolderWatch : IDisposable {
     IDisposable watch; DateTime nextCheck, nextRescan, nextRetry;
 
     public FolderWatch(IFiles f, string dir, bool subdirs, List<string> types, DateTime now, TimeSpan lookBack) {
-        files = f; Dir = dir.TrimEnd('/', System.IO.Path.DirectorySeparatorChar); Subdirs = subdirs; Types = types ?? new List<string>();
+        files = f; string c = dir; try { c = f.Canonical(dir) ?? dir; } catch (Exception) { }
+        Dir = c.TrimEnd('/', System.IO.Path.DirectorySeparatorChar); Subdirs = subdirs; Types = types ?? new List<string>();
         if (!Begin(now, lookBack)) { Suspended = true; nextRetry = now.AddSeconds(Files.RetrySeconds); }
     }
 
