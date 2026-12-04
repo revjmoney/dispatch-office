@@ -5,6 +5,11 @@ using System.Drawing.Drawing2D;
 using System.IO;
 using System.Windows.Forms;
 
+public static class Fonts {
+    // Sized in pixels times the monitor's scale (the program is per-monitor DPI aware; points would be scaled twice).
+    public static Font Px(string face, float pt, float scale, FontStyle st) { return new Font(face, pt * 96f / 72f * scale, st, GraphicsUnit.Pixel); }
+}
+
 public static class Words {
     public static string Size(long b) {
         if (b < 1024) return b + (b == 1 ? " byte" : " bytes");
@@ -60,13 +65,13 @@ public class SlipWindow : Form {
         Slip = s; sc = scale;
         FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.Manual; TopMost = true; ShowInTaskbar = false;
         BackColor = Paper; DoubleBuffered = true; Text = "Delivery Slip";
-        head = new Font("Courier New", 11f * sc, FontStyle.Bold, GraphicsUnit.Point);
-        small = new Font("Courier New", 8f * sc, FontStyle.Regular, GraphicsUnit.Point);
-        body = new Font("Courier New", 9f * sc, FontStyle.Regular, GraphicsUnit.Point);
-        bold = new Font("Courier New", 10f * sc, FontStyle.Bold, GraphicsUnit.Point);
+        head = Fonts.Px("Courier New", 11f, sc, FontStyle.Bold);
+        small = Fonts.Px("Courier New", 8f, sc, FontStyle.Regular);
+        body = Fonts.Px("Courier New", 9f, sc, FontStyle.Regular);
+        bold = Fonts.Px("Courier New", 10f, sc, FontStyle.Bold);
         if (scriptFace == null) scriptFace = FontFamilyOr("Segoe Script", "Courier New");
-        script = new Font(scriptFace, 11f * sc, FontStyle.Regular, GraphicsUnit.Point);
-        button = new Font("Segoe UI", 8.5f * sc, FontStyle.Regular, GraphicsUnit.Point);
+        script = Fonts.Px(scriptFace, 11f, sc, FontStyle.Regular);
+        button = Fonts.Px("Segoe UI", 8.5f, sc, FontStyle.Regular);
         open = MakeButton("Open"); reveal = MakeButton("Show in folder"); sign = MakeButton("Sign for it");
         open.Click += delegate { if (OpenClicked != null) OpenClicked(); };
         reveal.Click += delegate { if (RevealClicked != null) RevealClicked(); };
@@ -167,7 +172,7 @@ public class SlipWindow : Form {
         GraphicsState st = g.Save();
         // Beside Doris's signature, clear of the text.
         g.TranslateTransform(w - (int)(70 * sc), buttonsAt + (int)(42 * sc)); g.RotateTransform(-12);
-        using (Font sf = new Font("Courier New", 10f * sc, FontStyle.Bold, GraphicsUnit.Point))
+        using (Font sf = Fonts.Px("Courier New", 10f, sc, FontStyle.Bold))
         using (SolidBrush r = new SolidBrush(Color.FromArgb(150, Red)))
         using (Pen rp = new Pen(Color.FromArgb(150, Red), Math.Max(1.5f, 2 * sc))) {
             string t = Slip.Held ? "HELD" : "ARRIVED"; SizeF s = g.MeasureString(t, sf);
@@ -189,7 +194,7 @@ public class ManifestWindow : Form {
         Text = "Dispatch Office: the Manifest"; StartPosition = FormStartPosition.Manual; ShowInTaskbar = true;
         ClientSize = new Size((int)(760 * sc), (int)(420 * sc)); Icon = Pictures.TrayIcon();
         box = new TextBox(); box.Multiline = true; box.ReadOnly = true; box.ScrollBars = ScrollBars.Both; box.WordWrap = false;
-        box.Font = new Font("Courier New", 9f * sc, FontStyle.Regular, GraphicsUnit.Point); box.Dock = DockStyle.Fill; box.BackColor = SlipWindow.Paper;
+        box.Font = Fonts.Px("Courier New", 9f, sc, FontStyle.Regular); box.Dock = DockStyle.Fill; box.BackColor = SlipWindow.Paper;
         Controls.Add(box);
     }
     public void Fill(Manifest m) {
@@ -204,7 +209,7 @@ public class RouteForm : Form {
     readonly TextBox name, folder, types; readonly CheckBox subs; readonly bool named;
     public Route Result;
     public RouteForm(Route start, bool isRoute, float sc) {
-        named = isRoute; Font = new Font("Segoe UI", 9f * sc, FontStyle.Regular, GraphicsUnit.Point);
+        named = isRoute; Font = Fonts.Px("Segoe UI", 9f, sc, FontStyle.Regular);
         Text = isRoute ? "Dispatch Office: route" : "Dispatch Office: next file in a folder";
         FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false; StartPosition = FormStartPosition.CenterScreen;
         Icon = Pictures.TrayIcon();
@@ -255,7 +260,7 @@ public class ProgramPicker : Form {
     public ProcInfo Result;
     public ProgramPicker(List<ProcInfo> procs, ProcGoal goal, float sc) {
         all = procs; all.Sort(delegate(ProcInfo a, ProcInfo b) { int c = b.Cpu.CompareTo(a.Cpu); return c != 0 ? c : string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase); });
-        Font = new Font("Segoe UI", 9f * sc, FontStyle.Regular, GraphicsUnit.Point); Icon = Pictures.TrayIcon();
+        Font = Fonts.Px("Segoe UI", 9f, sc, FontStyle.Regular); Icon = Pictures.TrayIcon();
         Text = goal == ProcGoal.Closed ? "Dispatch Office: deliver when a program closes" : "Dispatch Office: deliver when a program goes quiet";
         StartPosition = FormStartPosition.CenterScreen; MinimizeBox = false; ClientSize = new Size((int)(860 * sc), (int)(480 * sc));
         Label l = new Label(); l.AutoSize = true; l.Location = new Point((int)(12 * sc), (int)(15 * sc));
