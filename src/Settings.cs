@@ -21,6 +21,7 @@ public class Settings {
         Settings s = new Settings(); s.dir = dir;
         try {
             string f = Path.Combine(dir, "settings.txt");
+            if (!File.Exists(f) && File.Exists(f + ".new")) f = f + ".new";   // a save that was cut off before it was put in place
             if (!File.Exists(f)) return s;
             foreach (string line in File.ReadAllLines(f, Encoding.UTF8)) {
                 int eq = line.IndexOf('='); if (eq < 1) continue;
@@ -52,8 +53,7 @@ public class Settings {
                 b.Append("route=" + (r.On ? "1" : "0") + "|" + (r.Subdirs ? "1" : "0") + "|" + r.TypesText + "|" + Clean(r.Name) + "|" + r.Folder + "\r\n");
             string f = Path.Combine(dir, "settings.txt"), tmp = f + ".new";
             File.WriteAllText(tmp, b.ToString(), Encoding.UTF8);
-            if (File.Exists(f)) File.Delete(f);
-            File.Move(tmp, f);
+            if (File.Exists(f)) File.Replace(tmp, f, null, true); else File.Move(tmp, f);
         } catch (Exception) { }
     }
     public static string Clean(string name) { return (name ?? "").Replace("|", "/").Replace("\r", " ").Replace("\n", " ").Trim(); }
@@ -89,4 +89,11 @@ public class Manifest {
         try { Directory.CreateDirectory(Path.GetDirectoryName(file)); File.WriteAllLines(file, Lines.ToArray(), Encoding.UTF8); } catch (Exception) { }
     }
     public void Clear() { Lines.Clear(); try { if (File.Exists(file)) File.Delete(file); } catch (Exception) { } }
+}
+
+// The schedule's clock: starts at the wall clock's time and then only moves forward, so daylight saving and clock fixes never stall it.
+public class MonoClock {
+    readonly DateTime start; readonly Func<TimeSpan> elapsed;
+    public MonoClock(Func<DateTime> wall, Func<TimeSpan> sinceStart) { start = wall(); elapsed = sinceStart; }
+    public DateTime Now() { return start + elapsed(); }
 }

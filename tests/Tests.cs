@@ -12,11 +12,14 @@ static partial class Tests {
     static int Main() {
         root = Path.Combine(Path.GetTempPath(), "dispatch_tests_" + System.Diagnostics.Process.GetCurrentProcess().Id);
         Directory.CreateDirectory(root);
+        FolderWatch.Background = delegate(Action a) { a(); };   // tests run background jobs at once
         try {
             SettingsTests();
+            SafetyTests();
             FolderTests();
             ProcTests();
             DeskTests();
+            DeskHoldTests();
             SoundTests();
             AppTests();
         } catch (Exception e) { fails++; Console.WriteLine("CRASH " + e); }

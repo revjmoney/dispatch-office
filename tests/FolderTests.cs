@@ -7,8 +7,9 @@ class FakeFiles : IFiles {
     public Dictionary<string, FileStat> F = new Dictionary<string, FileStat>(StringComparer.OrdinalIgnoreCase);
     public HashSet<string> Held = new HashSet<string>(StringComparer.OrdinalIgnoreCase), Gone = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     public List<Action<string>> Touches = new List<Action<string>>(); public List<Action> Overflows = new List<Action>();
-    public int Watches, Disposed, Lists, OpenChecks;
+    public int Watches, Disposed, Lists, OpenChecks, Stats;
     public Func<DateTime> Now;
+    public DateTime WallNow() { return Now(); }
     public Dictionary<string, string> Aliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     public string Canonical(string d) { string l; return Aliases.TryGetValue(d.TrimEnd(Path.DirectorySeparatorChar), out l) ? l : d; }
     public bool DirExists(string d) { return !Gone.Contains(d.TrimEnd('/', '\\')); }
@@ -23,7 +24,7 @@ class FakeFiles : IFiles {
         return l;
     }
     static FileStat Copy(FileStat s) { FileStat c = new FileStat(); c.Path = s.Path; c.Size = s.Size; c.Written = s.Written; return c; }
-    public FileStat Stat(string path) { FileStat s; return F.TryGetValue(path, out s) ? Copy(s) : null; }
+    public FileStat Stat(string path) { Stats++; FileStat s; return F.TryGetValue(path, out s) ? Copy(s) : null; }
     public bool WriterGone(string path) { OpenChecks++; return !Held.Contains(path); }
     class W : IDisposable { public FakeFiles O; public Action<string> T; public Action V; public void Dispose() { O.Disposed++; O.Touches.Remove(T); O.Overflows.Remove(V); } }
     public IDisposable Watch(string d, bool subdirs, Action<string> changed, Action overflow) {
@@ -45,6 +46,53 @@ static partial class Tests {
         List<FileStat> got = new List<FileStat>();
         for (double i = 0; i < secs - 1e-9; i += 0.1) { clock = clock.AddSeconds(0.1); got.AddRange(w.Tick(clock)); }
         return got;
+    }
+
+    static void MoreFolderTests(FakeFiles f, FolderWatch w, string D) {
+        RunFolder(w, 330); List<FileStat> got;
+        // A watcher error (not just an overflow) leaves it dead: it is made again.
+        int made = f.Watches, gone = f.Disposed; foreach (Action o in f.Overflows.ToArray()) o(); RunFolder(w, 1);
+        Ok(f.Watches == made + 1 && f.Disposed == gone + 1, "watcher made again after an error");
+        // Renaming a folder of old renders is not a delivery, whether the rescan or nothing tells us.
+        for (int i = 0; i < 5; i++) f.Put(Path.Combine(D, "old", "r" + i + ".png"), 100, clock.AddDays(-3));
+        foreach (Action o in f.Overflows.ToArray()) o(); RunFolder(w, 20);
+        for (int i = 0; i < 5; i++) { FileStat s = f.F[Path.Combine(D, "old", "r" + i + ".png")]; f.F.Remove(s.Path); s.Path = Path.Combine(D, "archive", "r" + i + ".png"); f.F[s.Path] = s; }
+        f.Tell(Path.Combine(D, "old")); f.Tell(Path.Combine(D, "archive")); foreach (Action o in f.Overflows.ToArray()) o();
+        Ok(RunFolder(w, 20).Count == 0, "renamed folder of old files: nothing delivered");
+        // Today's renders, delivered, then their folder renamed: nothing new either.
+        for (int i = 0; i < 3; i++) f.Write(Path.Combine(D, "today", "t" + i + ".png"), 50);
+        Ok(RunFolder(w, 17).Count == 3, "today's renders delivered");
+        for (int i = 0; i < 3; i++) { FileStat s = f.F[Path.Combine(D, "today", "t" + i + ".png")]; f.F.Remove(s.Path); s.Path = Path.Combine(D, "kept", "t" + i + ".png"); f.F[s.Path] = s; }
+        f.Tell(Path.Combine(D, "today")); f.Tell(Path.Combine(D, "kept")); foreach (Action o in f.Overflows.ToArray()) o();
+        Ok(RunFolder(w, 20).Count == 0, "renamed folder of delivered files: nothing delivered");
+        // An old file found only by a rescan is not a package; an old file copied in (the watcher names it) is.
+        f.Put(Path.Combine(D, "stale.png"), 10, clock.AddDays(-9)); foreach (Action o in f.Overflows.ToArray()) o();
+        Ok(RunFolder(w, 20).Count == 0, "an old file found by a rescan alone is not delivered");
+        f.Put(Path.Combine(D, "copied.png"), 10, clock.AddDays(-9)); f.Tell(Path.Combine(D, "copied.png"));
+        Ok(Has(RunFolder(w, 17), "copied.png"), "an old file copied in is delivered");
+        // A file held open forever (a database, a log) stops being "in transit" after 30 minutes, and comes back if it changes.
+        string db = Path.Combine(D, "app.db");
+        f.Write(db, 10); f.Held.Add(db);
+        RunFolder(w, 60); Ok(w.Waiting == 1, "held file in transit");
+        RunFolder(w, 31 * 60); Ok(w.Waiting == 0, "given up after 30 minutes still and held");
+        f.Write(db, 20); RunFolder(w, 2); Ok(w.Waiting == 1, "a change brings it back"); f.Held.Clear(); RunFolder(w, 17);
+        // Hundreds of change events for one file cost one look, not hundreds.
+        string busy = Path.Combine(D, "busy.mp4");
+        f.Write(busy, 1); int before = f.Stats; for (int i = 0; i < 300; i++) f.Tell(busy);
+        w.Tick(clock.AddMilliseconds(1)); Ok(f.Stats - before <= 2, "change events for one file are merged (" + (f.Stats - before) + " looks)");
+        RunFolder(w, 17);
+        // Listing the folder happens off the window thread: a slow disk never blocks a tick.
+        List<Action> jobs = new List<Action>(); Action<Action> inline = FolderWatch.Background;
+        FolderWatch.Background = delegate(Action a) { jobs.Add(a); };
+        int lists = f.Lists; FolderWatch bg = new FolderWatch(f, D, true, new List<string>(), clock, TimeSpan.Zero);
+        got = RunFolder(bg, 3); Ok(f.Lists == lists && got.Count == 0 && !bg.Suspended, "constructing and ticking never list on the window thread");
+        foreach (Action a in jobs.ToArray()) a(); jobs.Clear(); RunFolder(bg, 1);
+        f.Write(Path.Combine(D, "after.png"), 10); got = RunFolder(bg, 17); Ok(Has(got, "after.png") && !Has(got, "old.png"), "baseline from the background, then deliveries");
+        foreach (Action o in f.Overflows.ToArray()) o(); RunFolder(bg, 2); Ok(jobs.Count == 1, "a rescan is a background job too");
+        f.Gone.Add(D); foreach (Action a in jobs.ToArray()) a(); jobs.Clear(); RunFolder(bg, 1); Ok(bg.Suspended, "a vanished folder found in the background suspends");
+        f.Gone.Clear(); RunFolder(bg, 31); Ok(bg.Suspended && jobs.Count == 1, "the retry is a background job");
+        foreach (Action a in jobs.ToArray()) a(); jobs.Clear(); RunFolder(bg, 1); Ok(!bg.Suspended, "resumed from the background");
+        bg.Dispose(); FolderWatch.Background = inline;
     }
 
     static bool Has(List<FileStat> l, string end) { foreach (FileStat s in l) if (s.Path.EndsWith(end)) return true; return false; }
@@ -99,14 +147,14 @@ static partial class Tests {
         // Missed events: an overflow makes it look for itself.
         f.Put(D + @"\sneaky.png", 40, clock); foreach (Action o in f.Overflows.ToArray()) o();
         Ok(RunFolder(w, 17).Count == 1, "overflow rescan finds an unannounced file");
-        // And the minute rescan catches one even without an overflow.
-        f.Put(D + @"\quiet.png", 40, clock); Ok(RunFolder(w, 80).Count == 1, "minute rescan finds an unannounced file");
+        // And the regular rescan catches one even without an overflow.
+        f.Put(D + @"\quiet.png", 40, clock); Ok(RunFolder(w, 320).Count == 1, "regular rescan finds an unannounced file");
 
         // Types and subfolders.
         FolderWatch t = new FolderWatch(f, D, false, Settings.ParseTypes("png"), clock, TimeSpan.Zero);
         f.Write(D + @"\a.wav", 10); f.Write(D + @"\sub\b.png", 10); f.Write(D + @"\c.png", 10);
         got = RunFolder(t, 80); Ok(got.Count == 1 && got[0].Path.EndsWith("c.png"), "types filter and subfolders off");
-        t.Dispose(); Ok(f.Disposed == 1, "dispose stops watching");
+        int disp = f.Disposed; t.Dispose(); Ok(f.Disposed == disp + 1, "dispose stops watching");
 
         // Look back: a one-off armed while the render was already writing.
         f.Put(D + @"\started.mp4", 100, clock.AddMinutes(-1)); f.Put(D + @"\ancient.mp4", 100, clock.AddMinutes(-3));
@@ -118,7 +166,7 @@ static partial class Tests {
         const string R = @"F:\renders";
         f.Put(R + @"\a.mp4", 10, clock.AddDays(-1));
         FolderWatch r = new FolderWatch(f, R, true, new List<string>(), clock, TimeSpan.Zero);
-        f.Gone.Add(R); f.F.Remove(R + @"\a.mp4");
+        f.Gone.Add(R); f.F.Remove(R + @"\a.mp4"); foreach (Action o in f.Overflows.ToArray()) o();   // Windows reports the watched folder gone
         RunFolder(r, 70); Ok(r.Suspended, "route suspended when the folder goes");
         f.Gone.Clear(); f.Put(R + @"\a.mp4", 10, clock.AddDays(-1)); f.Put(R + @"\b.mp4", 10, clock.AddMinutes(-1));
         got = RunFolder(r, 35); Ok(!r.Suspended && got.Count == 0, "route resumed; files present on return are baseline");
@@ -132,6 +180,7 @@ static partial class Tests {
         FolderWatch sh = new FolderWatch(f, @"D:\COMFYU~1\output", true, new List<string>(), clock, TimeSpan.Zero);
         f.Write(D + @"\short.png", 10); got = RunFolder(sh, 16);
         Ok(Has(got, "short.png"), "short folder name still delivers"); sh.Dispose();
+        MoreFolderTests(f, w, D);
         // FirstSeen is when it was first noticed.
         RunFolder(w, 70);   // w heard about the other tests' files too: let them all arrive first
         f.Write(D + @"\timed.png", 10); DateTime born = clock; got = RunFolder(w, 16);

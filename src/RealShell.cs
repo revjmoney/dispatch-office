@@ -98,6 +98,7 @@ public class RealFiles : IFiles {
             return n > 0 && n < b.Capacity ? b.ToString() : full;
         } catch (Exception) { return dir; }
     }
+    public DateTime WallNow() { return DateTime.UtcNow; }   // file times are compared in UTC: no daylight saving surprises
     public bool DirExists(string d) { try { return Directory.Exists(d); } catch (Exception) { return false; } }
     public List<FileStat> List(string dir, bool subdirs) {
         List<FileStat> l = new List<FileStat>();
@@ -106,8 +107,8 @@ public class RealFiles : IFiles {
         Stack<DirectoryInfo> todo = new Stack<DirectoryInfo>(); todo.Push(root);
         while (todo.Count > 0 && l.Count < 200000) {
             DirectoryInfo d = todo.Pop();
-            try { foreach (FileInfo f in d.EnumerateFiles()) { FileStat s = new FileStat(); s.Path = f.FullName; s.Size = f.Length; s.Written = f.LastWriteTimeUtc.ToLocalTime(); l.Add(s); } }
-            catch (Exception) { if (d == root) throw; }
+            try { foreach (FileInfo f in d.EnumerateFiles()) { FileStat s = new FileStat(); s.Path = f.FullName; s.Size = f.Length; s.Written = f.LastWriteTimeUtc; l.Add(s); } }
+            catch (Exception) { if (d == root && !root.Exists) throw; }   // one unreadable entry (a path too long, say) costs only the rest of that folder
             if (!subdirs) continue;
             try { foreach (DirectoryInfo c in d.EnumerateDirectories()) if ((c.Attributes & FileAttributes.ReparsePoint) == 0) todo.Push(c); } catch (Exception) { }
         }
@@ -117,7 +118,7 @@ public class RealFiles : IFiles {
         try {
             FileInfo f = new FileInfo(path); if (!f.Exists) return null;
             // The watcher sometimes reports a file by its 8.3 name; one file must have one name, or a rescan would deliver it twice.
-            FileStat s = new FileStat(); s.Path = f.Name.IndexOf('~') >= 0 ? Canonical(f.FullName) : f.FullName; s.Size = f.Length; s.Written = f.LastWriteTimeUtc.ToLocalTime(); return s;
+            FileStat s = new FileStat(); s.Path = f.Name.IndexOf('~') >= 0 ? Canonical(f.FullName) : f.FullName; s.Size = f.Length; s.Written = f.LastWriteTimeUtc; return s;
         } catch (Exception) { return null; }
     }
     // Asks Windows for read access while refusing to share writing. That fails while any other program has the file open
@@ -158,7 +159,7 @@ public class RealProcs : IProcs, IDisposable {
 
     [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
     [DllImport("kernel32.dll")] static extern bool GetProcessTimes(IntPtr h, out long created, out long exited, out long kernel, out long user);
-    [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr h, out uint code);
+    [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr h, uint ms);
     public delegate bool EnumProc(IntPtr h, IntPtr l);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
@@ -168,13 +169,13 @@ public class RealProcs : IProcs, IDisposable {
     // One cheap look at a process: when it started, its CPU time so far, and whether it still runs. False if it cannot be opened.
     static bool Times(int pid, out DateTime started, out TimeSpan cpu, out bool running) {
         started = DateTime.MinValue; cpu = TimeSpan.Zero; running = false;
-        IntPtr h = OpenProcess(0x1000, false, pid);   // PROCESS_QUERY_LIMITED_INFORMATION: read-only
+        IntPtr h = OpenProcess(0x1000 | 0x00100000, false, pid);   // PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE: read-only
         if (h == IntPtr.Zero) return false;
         try {
-            long c, e, k, u; uint code;
+            long c, e, k, u;
             if (!GetProcessTimes(h, out c, out e, out k, out u)) return false;
             started = DateTime.FromFileTime(c); cpu = TimeSpan.FromTicks(k + u);
-            running = GetExitCodeProcess(h, out code) && code == 259;
+            running = WaitForSingleObject(h, 0) == 0x102;   // WAIT_TIMEOUT: still running (an exit code of 259 cannot fool this)
             return true;
         } finally { CloseHandle(h); }
     }

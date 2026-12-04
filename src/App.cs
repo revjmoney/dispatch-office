@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -16,7 +17,7 @@ public class App {
     public ManifestWindow ManifestWin;
     public bool Ended, Holder, QuietNow;
     DateTime? quietEnded; DateTime nextQuietCheck, lastRetry;
-    readonly HashSet<Package> logged = new HashSet<Package>();
+    public Func<DateTime> Wall = delegate { return DateTime.Now; };   // the Manifest shows the wall clock; the schedule runs on Now
     readonly List<Slip> toSign = new List<Slip>();
     readonly List<KeyValuePair<DateTime, Action>> demo = new List<KeyValuePair<DateTime, Action>>();
     Host host; ContextMenuStrip menu; bool ending; ToolStripMenuItem muteItem, routesMenu, pendingMenu;
@@ -52,14 +53,12 @@ public class App {
         }
         foreach (Slip s in toSign.ToArray()) { toSign.Remove(s); SignNow(s); }
 
+        // Quiet Hours: no new window and no bell. What arrives is logged and held, and comes as one slip after quiet ends.
+        Desk.Holding = QuietNow;
         TickResult r = Desk.Tick();
         bool changed = r.Ended.Count > 0;
-        foreach (Slip s in r.NewSlips) {
-            Log(s);
-            // Quiet Hours: no new window and no bell. It is held, and comes as one slip after quiet ends.
-            if (QuietNow) { Desk.Sign(s); HeldBack.AddRange(s.Items); changed = true; continue; }
-            Show(s);
-        }
+        if (r.Held.Count > 0) { foreach (Package p in r.Held) Log(p); HeldBack.AddRange(r.Held); changed = true; }
+        foreach (Slip s in r.NewSlips) { Log(s); Show(s); }
         foreach (Slip s in r.Grown) { Log(s); SlipWindow w; if (Windows.TryGetValue(s, out w)) { w.Fill(); Arrange(); } }
         if (r.Ring && !QuietNow && Windows.Count > 0) Bell();
         if (!QuietNow && HeldBack.Count > 0 && quietEnded != null && (now - quietEnded.Value).TotalSeconds >= HeldAfterSeconds) {
@@ -70,10 +69,10 @@ public class App {
         if (changed) UpdateTip();
     }
 
-    void Log(Slip s) {
-        if (s.Sample) return;
-        foreach (Package p in s.Items) if (logged.Add(p)) Man.Add(Now(), Words.Logged(p));
-        if (logged.Count > 2000) logged.Clear();
+    void Log(Slip s) { if (s.Sample) return; foreach (Package p in s.Items) Log(p); }
+    void Log(Package p) {
+        if (p.Logged) return;
+        p.Logged = true; Man.Add(Wall(), Words.Logged(p));
         if (ManifestWin != null && !ManifestWin.IsDisposed) ManifestWin.Fill(Man);
     }
     void Bell() { if (!Set.Mute) Shell.Play(Sounds.Bell()); }
@@ -128,7 +127,7 @@ public class App {
         Set.Routes[i] = r; RoutesChanged();
     }
     public void RemoveRoute(Route r) {
-        if (!Shell.Ask("Close the route \"" + r.Name + "\"? Files arriving in " + r.Folder + " will no longer be delivered. The folder itself is not touched.", Name)) return;
+        if (!Shell.Ask("Close the route \"" + r.Name + "\"? Files arriving in " + r.Folder + " will no longer be delivered. The folder itself is not touched.", Name) || Ended) return;
         Set.Routes.Remove(r); RoutesChanged();
     }
     public void ToggleRoute(Route r) { r.On = !r.On; RoutesChanged(); }
@@ -143,7 +142,7 @@ public class App {
         Watcher w = Desk.Dispatch(p, goal); UpdateTip(); return w;
     }
     public void CancelDispatch(Watcher w) {
-        if (!Shell.Ask("Cancel the dispatch \"" + w.Label + "\"?", Name)) return;
+        if (!Shell.Ask("Cancel the dispatch \"" + w.Label + "\"?", Name) || Ended) return;
         Desk.Cancel(w); UpdateTip();
     }
 
@@ -184,7 +183,7 @@ public class App {
         ManifestWin = w; w.Show();
     }
     public void Forget() {
-        if (!Shell.Ask("Forget everything? This deletes your routes, the Manifest and the Office's settings. Your files are not touched.", Name)) return;
+        if (!Shell.Ask("Forget everything? This deletes your routes, the Manifest and the Office's settings. Your files are not touched.", Name) || Ended) return;
         Man.Clear(); Forget(Shell.SettingsDir);
         Set = Settings.Load(Shell.SettingsDir); Desk.SetRoutes(Set.Routes);
         if (muteItem != null) muteItem.Checked = Set.Mute;
@@ -292,6 +291,8 @@ static class Program {
     static void Main(string[] args) {
         try { if (!SetProcessDpiAwarenessContext((IntPtr)(-4))) SetProcessDPIAware(); } catch (Exception) { try { SetProcessDPIAware(); } catch (Exception) { } }
         Application.EnableVisualStyles();
+        // Paths longer than 260 characters are listed instead of stopping a whole folder (needs .NET 4.6.2 or later, which Windows 10 and 11 have).
+        try { AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false); AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false); } catch (Exception) { }
         // Installed before any window exists: any fault anywhere closes every window at once.
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         Application.ThreadException += delegate { Crash(); };
@@ -307,7 +308,9 @@ static class Program {
         bool mine; Mutex one = new Mutex(true, @"Local\DispatchOffice", out mine);
         if (!mine) { MessageBox.Show("The Dispatch Office is already open.", App.Name); return; }
         RealShell shell = new RealShell();
-        app = new App(shell, delegate { return DateTime.Now; });
+        // The schedule only moves forward (daylight saving would stall a wall clock for an hour); the Manifest shows the wall clock.
+        Stopwatch run = Stopwatch.StartNew(); MonoClock mono = new MonoClock(delegate { return DateTime.Now; }, delegate { return run.Elapsed; });
+        app = new App(shell, mono.Now);
         if (!app.Start()) {
             shell.Dispose();
             MessageBox.Show("Ctrl+Alt+Q is in use by another program. The Dispatch Office will not start without a way out.", App.Name);

@@ -51,7 +51,8 @@ public class SlipWindow : Form {
     public static readonly Color Paper = Color.FromArgb(250, 246, 228), Ink = Color.FromArgb(40, 38, 50), Red = Color.FromArgb(170, 30, 30);
     public readonly Slip Slip; public Action OpenClicked, RevealClicked, Signed;
     readonly float sc; readonly Button open, reveal, sign;
-    readonly Font head, small, body, bold, script;
+    readonly Font head, small, body, bold, script, button;
+    static string scriptFace;
     List<string[]> lines = new List<string[]>();   // text, style
     int buttonsAt;
 
@@ -63,7 +64,9 @@ public class SlipWindow : Form {
         small = new Font("Courier New", 8f * sc, FontStyle.Regular, GraphicsUnit.Point);
         body = new Font("Courier New", 9f * sc, FontStyle.Regular, GraphicsUnit.Point);
         bold = new Font("Courier New", 10f * sc, FontStyle.Bold, GraphicsUnit.Point);
-        script = new Font(FontFamilyOr("Segoe Script", "Courier New"), 11f * sc, FontStyle.Regular, GraphicsUnit.Point);
+        if (scriptFace == null) scriptFace = FontFamilyOr("Segoe Script", "Courier New");
+        script = new Font(scriptFace, 11f * sc, FontStyle.Regular, GraphicsUnit.Point);
+        button = new Font("Segoe UI", 8.5f * sc, FontStyle.Regular, GraphicsUnit.Point);
         open = MakeButton("Open"); reveal = MakeButton("Show in folder"); sign = MakeButton("Sign for it");
         open.Click += delegate { if (OpenClicked != null) OpenClicked(); };
         reveal.Click += delegate { if (RevealClicked != null) RevealClicked(); };
@@ -76,7 +79,7 @@ public class SlipWindow : Form {
     }
     Button MakeButton(string t) {
         Button b = new Button(); b.Text = t; b.FlatStyle = FlatStyle.Flat; b.BackColor = Color.FromArgb(236, 230, 205); b.ForeColor = Ink;
-        b.FlatAppearance.BorderColor = Ink; b.Font = new Font("Segoe UI", 8.5f * sc, FontStyle.Regular, GraphicsUnit.Point);
+        b.FlatAppearance.BorderColor = Ink; b.Font = button;
         b.TabStop = false; Controls.Add(b); return b;
     }
     protected override bool ShowWithoutActivation { get { return true; } }
@@ -174,8 +177,8 @@ public class SlipWindow : Form {
         g.Restore(st);
     }
     protected override void Dispose(bool d) {
-        if (d) { head.Dispose(); small.Dispose(); body.Dispose(); bold.Dispose(); script.Dispose(); }
         base.Dispose(d);
+        if (d) { head.Dispose(); small.Dispose(); body.Dispose(); bold.Dispose(); script.Dispose(); button.Dispose(); }
     }
 }
 

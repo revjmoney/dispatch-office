@@ -80,3 +80,26 @@ static partial class Tests {
         d.SetRoutes(new List<Route> { off }); Ok(d.Watchers.Count == 0, "removed and switched-off routes stop");
     }
 }
+
+static partial class Tests {
+    static void DeskHoldTests() {
+        const string D = @"D:\hold";
+        FakeFiles f = new FakeFiles(); f.Now = delegate { return clock; };
+        FakeProcs p = new FakeProcs(); p.Now = delegate { return clock; };
+        int n = 0; Desk d = new Desk(f, p, delegate { return clock; }, delegate { return ++n; });
+        d.SetRoutes(new List<Route> { MakeRoute("Hold", D) });
+        f.Write(D + @"\a.png", 10); DeskRun r = RunDesk(d, 16 + 250);   // rang at arrival, at 2 and 4 minutes
+        Ok(r.Rings == 3 && d.Open.Count == 1, "an unsigned slip rang 3 times");
+        // Quiet: new arrivals are handed over, not opened, and the bell count is left alone.
+        d.Holding = true; f.Write(D + @"\b.png", 10);
+        List<Package> held = new List<Package>(); int rings = 0;
+        for (int i = 0; i < 160; i++) { clock = clock.AddSeconds(0.1); TickResult t = d.Tick(); held.AddRange(t.Held); if (t.Ring) rings++; Ok(t.NewSlips.Count == 0, "no slip opened while holding"); }
+        Ok(held.Count == 1 && d.Open.Count == 1 && n == 1, "held, not opened, no number used");
+        d.Holding = false; r = RunDesk(d, 600);
+        Ok(r.Rings <= 2, "the older slip finishes its 5 rings, no more (" + r.Rings + " after)");
+        // A sample does not give the older slip 5 more rings.
+        Slip old = d.Open[0]; d.Sign(old);
+        f.Write(D + @"\c.png", 10); RunDesk(d, 16 + 250); d.Sample(App.SampleItems(1));
+        r = RunDesk(d, 600); Ok(r.Rings == 2, "a sample leaves the bell count alone (" + r.Rings + ")");
+    }
+}

@@ -16,7 +16,7 @@ public class Watcher {
 
 public class Package {
     public string Path, Program, Outcome; public long Size; public TimeSpan Took;
-    public List<string> For = new List<string>();
+    public List<string> For = new List<string>(); public bool Logged;
     internal long sigSize; internal DateTime sigWritten, at;
 }
 
@@ -27,6 +27,7 @@ public class Slip {
 public class TickResult {
     public List<Slip> NewSlips = new List<Slip>(), Grown = new List<Slip>();
     public List<Watcher> Ended = new List<Watcher>();
+    public List<Package> Held = new List<Package>();   // arrived while Holding: no slip was opened for them
     public bool Ring;
 }
 
@@ -38,6 +39,7 @@ public class Desk {
     public readonly List<Slip> Open = new List<Slip>();
     readonly IFiles files; readonly IProcs procs; readonly Func<DateTime> now; readonly Func<int> number;
     readonly List<Package> recent = new List<Package>();
+    public bool Holding;   // quiet hours: new arrivals are handed back in TickResult.Held instead of opening slips
     DateTime lastRing; int rings;
 
     public Desk(IFiles f, IProcs p, Func<DateTime> clock, Func<int> nextNumber) { files = f; procs = p; now = clock; number = nextNumber; }
@@ -83,7 +85,7 @@ public class Desk {
     // Shown by hand (Ring the bell, /demo): rings like the real thing, but nothing is counted or logged.
     public Slip Sample(List<Package> items) {
         Slip s = new Slip(); s.Sample = true; s.Opened = s.Last = now(); s.Items.AddRange(items);
-        Open.Add(s); rings = 1; lastRing = s.Opened; return s;
+        Open.Add(s); return s;   // the caller rings it once; samples never repeat and leave the bell count alone
     }
     // What arrived while the office was quiet, on one slip, rung once (the caller rings it), then repeats like any slip.
     public Slip Held(List<Package> items) {
@@ -135,6 +137,7 @@ public class Desk {
             if (!res.Grown.Contains(slip) && !res.NewSlips.Contains(slip)) res.Grown.Add(slip);
             return;
         }
+        if (Holding) { res.Held.Add(p); return; }
         slip = new Slip(); slip.Number = number(); slip.Opened = slip.Last = t; slip.Items.Add(p);
         Open.Add(slip); w.Slip = slip; res.NewSlips.Add(slip);
     }

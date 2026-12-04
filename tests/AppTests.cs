@@ -33,7 +33,8 @@ class FakeShell : IShell {
     public string SettingsDir { get { return Dir; } }
     public IFiles Files { get { return F; } }
     public IProcs Procs { get { return P; } }
-    public bool Ask(string q, string t) { Asked++; return Answer; }
+    public Action DuringAsk;   // something that happens while the question is on screen (Ctrl+Alt+Q pressed)
+    public bool Ask(string q, string t) { Asked++; if (DuringAsk != null) { Action a = DuringAsk; DuringAsk = null; a(); } return Answer; }
     public void Tell(string q, string t) { }
     public void Open(string u) { Opened = u; }
     public void Reveal(string u) { Revealed = u; }
@@ -148,6 +149,11 @@ static partial class Tests {
         Ok(a.A.Man.Lines.Count == lines + 4, "samples are not logged");
         a.A.Sign(a.A.Desk.Open[0]); a.S.IsQuiet = false; a.Run(300); Ok(a.S.Played.Count == before + 1, "a signed sample never rings again");
         a.A.Sample(); a.Run(600); Ok(a.S.Played.Count == before + 2, "an unsigned sample does not repeat"); a.A.Sign(a.A.Desk.Open[0]); a.Run(0.2);
+
+        // Leaving while a question is open: answering Yes afterwards changes nothing.
+        Rig lv = new Rig().WithRoute("A", D).Go();
+        lv.S.DuringAsk = delegate { lv.A.Quit(); }; lv.A.RemoveRoute(lv.A.Set.Routes[0]);
+        Ok(lv.A.Ended && Settings.Load(lv.S.Dir).Routes.Count == 1 && lv.S.F.Touches.Count == 0, "Yes after leaving: the route stays, nothing watched again");
 
         // Demo, Manifest window, forget, quit.
         a.A.RunDemo(); a.Run(13); Ok(a.A.Windows.Count == 4, "demo shows four slips (" + a.A.Windows.Count + ")");
