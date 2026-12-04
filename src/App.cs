@@ -290,7 +290,7 @@ static class Program {
     [STAThread]
     static void Main(string[] args) {
         try { if (!SetProcessDpiAwarenessContext((IntPtr)(-4))) SetProcessDPIAware(); } catch (Exception) { try { SetProcessDPIAware(); } catch (Exception) { } }
-        Application.EnableVisualStyles();
+        Application.EnableVisualStyles(); OfficeIcon.UseForWindows();
         // Paths longer than 260 characters are listed instead of stopping a whole folder (needs .NET 4.6.2 or later, which Windows 10 and 11 have).
         try { AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false); AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false); } catch (Exception) { }
         // Installed before any window exists: any fault anywhere closes every window at once.

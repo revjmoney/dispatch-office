@@ -192,7 +192,7 @@ public class ManifestWindow : Form {
     readonly TextBox box;
     public ManifestWindow(float sc) {
         Text = "Dispatch Office: the Manifest"; StartPosition = FormStartPosition.Manual; ShowInTaskbar = true;
-        ClientSize = new Size((int)(760 * sc), (int)(420 * sc)); Icon = Pictures.TrayIcon();
+        ClientSize = new Size((int)(760 * sc), (int)(420 * sc)); if (OfficeIcon.All != null) Icon = OfficeIcon.All; else Icon = Pictures.TrayIcon();
         box = new TextBox(); box.Multiline = true; box.ReadOnly = true; box.ScrollBars = ScrollBars.Both; box.WordWrap = false;
         box.Font = Fonts.Px("Courier New", 9f, sc, FontStyle.Regular); box.Dock = DockStyle.Fill; box.BackColor = SlipWindow.Paper;
         Controls.Add(box);
@@ -212,7 +212,7 @@ public class RouteForm : Form {
         named = isRoute; Font = Fonts.Px("Segoe UI", 9f, sc, FontStyle.Regular);
         Text = isRoute ? "Dispatch Office: route" : "Dispatch Office: next file in a folder";
         FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false; StartPosition = FormStartPosition.CenterScreen;
-        Icon = Pictures.TrayIcon();
+        if (OfficeIcon.All != null) Icon = OfficeIcon.All; else Icon = Pictures.TrayIcon();
         int x = (int)(14 * sc), y = (int)(14 * sc), lw = (int)(110 * sc), fw = (int)(330 * sc), rh = (int)(32 * sc);
         Label intro = new Label(); intro.AutoSize = false; intro.SetBounds(x, y, lw + fw, (int)(36 * sc));
         intro.Text = isRoute ? "A standing route: every finished new file in this folder is delivered with a bell and a slip."
@@ -260,7 +260,7 @@ public class ProgramPicker : Form {
     public ProcInfo Result;
     public ProgramPicker(List<ProcInfo> procs, ProcGoal goal, float sc) {
         all = procs; all.Sort(delegate(ProcInfo a, ProcInfo b) { int c = b.Cpu.CompareTo(a.Cpu); return c != 0 ? c : string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase); });
-        Font = Fonts.Px("Segoe UI", 9f, sc, FontStyle.Regular); Icon = Pictures.TrayIcon();
+        Font = Fonts.Px("Segoe UI", 9f, sc, FontStyle.Regular); if (OfficeIcon.All != null) Icon = OfficeIcon.All; else Icon = Pictures.TrayIcon();
         Text = goal == ProcGoal.Closed ? "Dispatch Office: deliver when a program closes" : "Dispatch Office: deliver when a program goes quiet";
         StartPosition = FormStartPosition.CenterScreen; MinimizeBox = false; ClientSize = new Size((int)(860 * sc), (int)(480 * sc));
         Label l = new Label(); l.AutoSize = true; l.Location = new Point((int)(12 * sc), (int)(15 * sc));
@@ -303,19 +303,5 @@ public class ProgramPicker : Form {
 public static class Pictures {
     static Icon tray;
     // A parcel with string, 32x32, drawn here.
-    public static Icon TrayIcon() {
-        if (tray != null) return tray;
-        using (Bitmap b = new Bitmap(32, 32)) {
-            using (Graphics g = Graphics.FromImage(b)) {
-                g.SmoothingMode = SmoothingMode.AntiAlias; g.Clear(Color.Transparent);
-                using (SolidBrush box = new SolidBrush(Color.FromArgb(196, 150, 92))) g.FillRectangle(box, 4, 8, 24, 20);
-                using (SolidBrush lid = new SolidBrush(Color.FromArgb(222, 178, 116))) g.FillRectangle(lid, 3, 5, 26, 6);
-                using (Pen edge = new Pen(Color.FromArgb(90, 60, 30), 1.5f)) { g.DrawRectangle(edge, 4, 8, 24, 20); g.DrawRectangle(edge, 3, 5, 26, 6); }
-                using (Pen str = new Pen(Color.FromArgb(250, 246, 228), 2.5f)) { g.DrawLine(str, 16, 5, 16, 28); g.DrawLine(str, 4, 18, 28, 18); }
-                using (SolidBrush red = new SolidBrush(Color.FromArgb(170, 30, 30))) g.FillRectangle(red, 19, 21, 7, 5);
-            }
-            tray = Icon.FromHandle(b.GetHicon());
-        }
-        return tray;
-    }
+    public static Icon TrayIcon() { if (tray == null) tray = OfficeIcon.Tray(false, null); return tray; }
 }
