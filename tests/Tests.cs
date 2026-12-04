@@ -18,6 +18,7 @@ static partial class Tests {
             ProcTests();
             DeskTests();
             SoundTests();
+            AppTests();
         } catch (Exception e) { fails++; Console.WriteLine("CRASH " + e); }
         try { Directory.Delete(root, true); } catch (Exception) { }
         Console.WriteLine(passes + " passed, " + fails + " failed");

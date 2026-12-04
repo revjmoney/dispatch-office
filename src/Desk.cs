@@ -21,7 +21,7 @@ public class Package {
 }
 
 public class Slip {
-    public int Number; public List<Package> Items = new List<Package>(); public DateTime Opened, Last; public bool Signed, Sample;
+    public int Number; public List<Package> Items = new List<Package>(); public DateTime Opened, Last; public bool Signed, Sample, Held;
 }
 
 public class TickResult {
@@ -85,6 +85,11 @@ public class Desk {
         Slip s = new Slip(); s.Sample = true; s.Opened = s.Last = now(); s.Items.AddRange(items);
         Open.Add(s); rings = 1; lastRing = s.Opened; return s;
     }
+    // What arrived while the office was quiet, on one slip, rung once (the caller rings it), then repeats like any slip.
+    public Slip Held(List<Package> items) {
+        Slip s = new Slip(); s.Held = true; s.Number = number(); s.Opened = s.Last = now(); s.Items.AddRange(items);
+        Open.Add(s); rings = 1; lastRing = s.Opened; return s;
+    }
 
     public TickResult Tick() {
         DateTime t = now(); TickResult res = new TickResult();
@@ -103,7 +108,7 @@ public class Desk {
         }
         // The bell: every 2 minutes while anything is unsigned, at most 5 rings from the newest slip.
         if (res.NewSlips.Count > 0) { rings = 1; lastRing = t; res.Ring = true; }
-        else if (Open.Count > 0 && rings < MaxRings && (t - lastRing).TotalSeconds >= RepeatSeconds) { rings++; lastRing = t; res.Ring = true; }
+        else if (Open.Exists(delegate(Slip s) { return !s.Sample; }) && rings < MaxRings && (t - lastRing).TotalSeconds >= RepeatSeconds) { rings++; lastRing = t; res.Ring = true; }
         return res;
     }
 
